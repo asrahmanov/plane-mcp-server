@@ -916,33 +916,50 @@ server.tool(
     if (!resolved)
       return { content: [{ type: "text" as const, text: `Issue "${issue}" not found.` }] };
 
-    const currentIssue: any = await planeGet(
-      `/api/v1/workspaces/${ws.slug}/projects/${resolved.projectId}/issues/${resolved.issueId}/?expand=state_detail`,
-      ws.apiKey
-    );
-    const currentStateName = currentIssue.state_detail?.name || "";
-    if (currentStateName !== "Agent") {
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `⛔ Refusing to take **${issue}** because its current Plane status is "${currentStateName || "unknown"}", not "Agent". Move the task to Agent first.`,
-          },
-        ],
-      };
-    }
-
     const states: any = await planeGet(
       `/api/v1/workspaces/${ws.slug}/projects/${resolved.projectId}/states/`,
       ws.apiKey
     );
     const statesList = states.results || states;
+    const agentState = (Array.isArray(statesList) ? statesList : []).find(
+      (s: any) => s.name === "Agent"
+    );
     const inProgress = (Array.isArray(statesList) ? statesList : []).find(
       (s: any) => s.name === "In Progress"
     );
 
+    if (!agentState)
+      return { content: [{ type: "text" as const, text: "Could not find 'Agent' state." }] };
+
     if (!inProgress)
       return { content: [{ type: "text" as const, text: "Could not find 'In Progress' state." }] };
+
+    const currentIssue: any = await planeGet(
+      `/api/v1/workspaces/${ws.slug}/projects/${resolved.projectId}/issues/${resolved.issueId}/?expand=state_detail`,
+      ws.apiKey
+    );
+    const currentStateName = currentIssue.state_detail?.name || "";
+    const currentStateId =
+      typeof currentIssue.state === "string"
+        ? currentIssue.state
+        : currentIssue.state?.id;
+    const isAgentState =
+      currentStateId === agentState.id || currentStateName.toLowerCase() === "agent";
+    if (!isAgentState) {
+      const currentStateLabel =
+        currentStateName ||
+        (currentStateId
+          ? `state id ${currentStateId}`
+          : "unknown");
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `⛔ Refusing to take **${issue}** because its current Plane status is "${currentStateLabel}", not "Agent". Move the task to Agent first.`,
+          },
+        ],
+      };
+    }
 
     await planePatch(
       `/api/v1/workspaces/${ws.slug}/projects/${resolved.projectId}/issues/${resolved.issueId}/`,
